@@ -2,6 +2,7 @@ import type { UsageConfig } from "../config/config.ts";
 import { AntigravityProvider } from "./antigravity.ts";
 import { AnthropicProvider, ClaudeCodeProvider } from "./claude.ts";
 import { CodexProvider } from "./codex.ts";
+import { CommandCodeProvider } from "./command-code.ts";
 import { CopilotProvider } from "./copilot.ts";
 import { CustomProvider } from "./custom.ts";
 import { DeepSeekProvider } from "./deepseek.ts";
@@ -26,6 +27,7 @@ export { UsageProvider } from "./provider.ts";
 export const builtinProviders: readonly UsageProvider[] = [
   new GoogleAiUltraProvider(),
   new CodexProvider(),
+  new CommandCodeProvider(),
   new ClaudeCodeProvider(),
   new AnthropicProvider(),
   new OpenCodeProvider(),

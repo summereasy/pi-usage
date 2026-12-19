@@ -44,6 +44,8 @@ test("matches each supported Pi provider ID and rejects unrelated or unavailable
     "openai-codex": "openai-codex",
     "openai-codex-2": "openai-codex",
     "openai-codex-work": "openai-codex",
+    "command-code": "command-code",
+    "command-code-work": "command-code",
     "claude-code": "claude-code",
     "claude-bridge": "claude-code",
     "claude-bridge-work": "claude-code",
@@ -443,6 +445,108 @@ test("RadiusProvider reads context, billing and membership seat on default or cu
     "https://gw.radius.example/v1/organizations/org_example_1/billing",
     "https://gw.radius.example/v1/organizations/org_example_1/billing/membership",
   ]);
+});
+
+test("CommandCodeProvider reads rolling caps, derived monthly quota, orgId query and short-circuits on 401", async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    seen.push(url);
+    if (url.endsWith("/alpha/whoami")) {
+      return Response.json({ success: true, user: { id: "u1" }, org: null });
+    }
+    if (url.endsWith("/alpha/billing/credits")) {
+      return Response.json({
+        credits: { monthlyCredits: 56, purchasedCredits: 5, freeCredits: 0 },
+        windowLimits: {
+          limited: true,
+          fiveHour: { used: 3.5, cap: 14, exceeded: false, resetAt: 1_800_000_000_000 },
+          weekly: { used: 7, cap: 35, exceeded: false, resetAt: 1_800_500_000_000 },
+        },
+      });
+    }
+    if (url.endsWith("/alpha/billing/subscriptions")) {
+      return Response.json({
+        success: true,
+        data: { planId: "individual-goat", status: "active", currentPeriodEnd: "2027-01-11T06:21:19.000Z" },
+      });
+    }
+    if (url.endsWith("/alpha/usage/summary")) {
+      return Response.json({ totalMonthlyCredits: 14 });
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  const { provider } = resolveSupported("command-code");
+  const snapshot = await provider.fetchUsage({
+    model: { provider: "command-code", baseUrl: "https://api.commandcode.ai/provider/v1" },
+    modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "cmd-token" }) },
+  } as unknown as ProviderContext);
+  assert.ok(snapshot);
+  assert.equal(snapshot.plan, "GOAT");
+  assert.deepEqual(
+    snapshot.windows.map((w) => ({ id: w.id, usedPercent: w.usedPercent, resetAt: w.resetAt })),
+    [
+      { id: "fiveHour", usedPercent: 25, resetAt: 1_800_000_000_000 },
+      { id: "weekly", usedPercent: 20, resetAt: 1_800_500_000_000 },
+      { id: "monthly", usedPercent: 20, resetAt: Date.parse("2027-01-11T06:21:19.000Z") },
+    ],
+  );
+  assert.deepEqual(snapshot.balances, [
+    { label: "Monthly credits", amount: 56, currency: "USD" },
+    { label: "Purchased credits", amount: 5, currency: "USD" },
+  ]);
+  assert.deepEqual(seen, [
+    "https://api.commandcode.ai/alpha/whoami",
+    "https://api.commandcode.ai/alpha/billing/credits",
+    "https://api.commandcode.ai/alpha/billing/subscriptions",
+    "https://api.commandcode.ai/alpha/usage/summary",
+  ]);
+
+  // Org account appends ?orgId= and falls back to plan cap when summary fails.
+  const orgSeen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    orgSeen.push(url);
+    if (url.endsWith("/alpha/whoami")) {
+      return Response.json({ success: true, user: { id: "u1" }, org: { id: "org_42" } });
+    }
+    if (url.includes("/alpha/billing/credits")) {
+      return Response.json({ credits: { monthlyCredits: 30, purchasedCredits: 0, freeCredits: 0 } });
+    }
+    if (url.includes("/alpha/billing/subscriptions")) {
+      return Response.json({ success: true, data: { planId: "teams-pro", currentPeriodEnd: "2027-02-01T00:00:00Z" } });
+    }
+    return new Response(null, { status: 503 });
+  });
+  const orgSnapshot = await provider.fetchUsage({
+    model: { provider: "command-code" },
+    modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "cmd-token" }) },
+  } as unknown as ProviderContext);
+  assert.ok(orgSnapshot);
+  assert.equal(orgSnapshot.plan, "Teams Pro");
+  assert.equal(orgSnapshot.windows[0]?.id, "monthly");
+  assert.equal(orgSnapshot.windows[0]?.usedPercent, 25);
+  assert.deepEqual(orgSeen, [
+    "https://api.commandcode.ai/alpha/whoami",
+    "https://api.commandcode.ai/alpha/billing/credits?orgId=org_42",
+    "https://api.commandcode.ai/alpha/billing/subscriptions?orgId=org_42",
+    "https://api.commandcode.ai/alpha/usage/summary?orgId=org_42",
+  ]);
+
+  // 401 on whoami aborts without hitting billing endpoints.
+  const authSeen: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    authSeen.push(url);
+    return new Response(null, { status: 401 });
+  });
+  await assert.rejects(
+    () =>
+      provider.fetchUsage({
+        model: { provider: "command-code" },
+        modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "bad-token" }) },
+      } as unknown as ProviderContext),
+    /HTTP 401/,
+  );
+  assert.deepEqual(authSeen, ["https://api.commandcode.ai/alpha/whoami"]);
 });
 
 test("AntigravityProvider uses injected CLI runner and stays isolated from Google AI Ultra", async (t) => {
