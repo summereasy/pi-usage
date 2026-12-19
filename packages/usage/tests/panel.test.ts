@@ -170,3 +170,33 @@ test("renders detail rows, unlimited-only snapshots without bars, and stale refr
   assert.ok(unlimitedLines.includes("Quota: Unlimited"));
   assert.ok(!unlimitedLines.some((line) => line.includes("% used")));
 });
+
+test("draws a time-pacing tick on bars with a known window duration and resetAt", (t) => {
+  const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+  t.mock.method(Date, "now", () => now);
+  const hour = 3_600_000;
+  const display: NonNullable<PanelEntry["display"]> = { barColor: "accent", barWidth: 10, colors: false };
+  const entry: PanelEntry = {
+    name: "Command Code",
+    providerId: "command-code",
+    display,
+    snapshot: {
+      fetchedAt: now,
+      balances: [],
+      windows: [
+        // 50% elapsed (2.5h left of 5h), 20% used -> tick inside unfilled region
+        { id: "fiveHour", label: "5-hour limit", usedPercent: 20, resetAt: now + 2.5 * hour },
+        // 25% elapsed (25% of custom 40h duration), 80% used -> tick inside filled region
+        { id: "monthly", label: "Monthly limit", usedPercent: 80, resetAt: now + 30 * hour, durationMs: 40 * hour },
+        // Already expired -> no tick
+        { id: "weekly", label: "Weekly limit", usedPercent: 50, resetAt: now - 1_000 },
+      ],
+    },
+  };
+  const bars = renderEntry(entry, theme, 80).filter((line) => line.includes("% used"));
+  const stripTags = (s: string) => s.replace(/<[^>]+>/gu, "");
+  assert.equal(stripTags(bars[0] ?? ""), "██░░░┃░░░░  20% used");
+  assert.equal(stripTags(bars[1] ?? ""), "██┃█████░░  80% used");
+  assert.equal(stripTags(bars[2] ?? ""), "█████░░░░░  50% used");
+  assert.ok(bars[0]?.includes("<text>┃"));
+});

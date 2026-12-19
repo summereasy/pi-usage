@@ -210,16 +210,90 @@ export function renderPlain(entries: readonly PanelEntry[], width: number): stri
   return entries.flatMap((entry, index) => [...(index ? ["", ""] : []), ...renderEntry(entry, theme, width)]);
 }
 
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+function _inferWindowDurationMs(window: UsageWindow): number | undefined {
+  switch (window.id) {
+    case "fiveHour":
+      return 5 * HOUR_MS;
+    case "daily":
+      return DAY_MS;
+    case "weekly":
+    case "fable":
+    case "opus":
+    case "sonnet":
+      return 7 * DAY_MS;
+    case "monthly":
+      return 30 * DAY_MS;
+    default: {
+      const lower = window.label.toLowerCase();
+      if (lower.includes("5-hour") || lower.includes("5 hour")) {
+        return 5 * HOUR_MS;
+      }
+      if (lower.includes("daily")) {
+        return DAY_MS;
+      }
+      if (lower.includes("weekly")) {
+        return 7 * DAY_MS;
+      }
+      if (lower.includes("monthly")) {
+        return 30 * DAY_MS;
+      }
+      return undefined;
+    }
+  }
+}
+
+function _timeElapsedPercent(window: UsageWindow, now: number): number | undefined {
+  if (!window.resetAt) {
+    return undefined;
+  }
+  const durationMs = window.durationMs ?? _inferWindowDurationMs(window);
+  if (!durationMs || durationMs <= 0) {
+    return undefined;
+  }
+  const remainingMs = window.resetAt - now;
+  if (remainingMs <= 0 || remainingMs >= durationMs) {
+    return undefined;
+  }
+  return ((durationMs - remainingMs) / durationMs) * 100;
+}
+
+function _renderBar(
+  usedPercent: number,
+  elapsedPercent: number | undefined,
+  theme: PanelTheme,
+  display: NonNullable<PanelEntry["display"]>,
+): string {
+  const width = display.barWidth;
+  const filled = Math.round((clampPercent(usedPercent) / 100) * width);
+  // A bar takes the warning colors of the status entry so that a near-full quota stands out in every provider color.
+  const color = selectColor(display.colors, usedPercent, [display.barColor, "success"]);
+  if (elapsedPercent === undefined || width < 3) {
+    return applyColor(theme, "█".repeat(filled), ...color) + theme.fg("dim", "░".repeat(width - filled));
+  }
+  const tick = Math.max(0, Math.min(width - 1, Math.round((elapsedPercent / 100) * (width - 1))));
+  const renderRange = (start: number, end: number): string => {
+    if (start >= end) {
+      return "";
+    }
+    const fillEnd = Math.max(start, Math.min(end, filled));
+    const left = fillEnd > start ? applyColor(theme, "█".repeat(fillEnd - start), ...color) : "";
+    const right = end > fillEnd ? theme.fg("dim", "░".repeat(end - fillEnd)) : "";
+    return left + right;
+  };
+  return renderRange(0, tick) + theme.fg("text", "┃") + renderRange(tick + 1, width);
+}
+
 function _renderWindow(
   window: UsageWindow,
   theme: PanelTheme,
   display: PanelEntry["display"] = { barColor: "success", barWidth: 30, colors: false },
 ): string[] {
   const used = Math.round(window.usedPercent);
-  const filled = Math.round((clampPercent(window.usedPercent) / 100) * display.barWidth);
-  // A bar takes the warning colors of the status entry so that a near-full quota stands out in every provider color.
-  const color = selectColor(display.colors, window.usedPercent, [display.barColor, "success"]);
-  const bar = applyColor(theme, "█".repeat(filled), ...color) + theme.fg("dim", "░".repeat(display.barWidth - filled));
+  const elapsed = _timeElapsedPercent(window, Date.now());
+  const bar = _renderBar(window.usedPercent, elapsed, theme, display);
   const lines = [window.label, `${bar}  ${used}% used`];
   const reset = formatReset(window, "compact");
   if (window.resetAt && reset) {

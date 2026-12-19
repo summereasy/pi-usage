@@ -142,7 +142,12 @@ export function parseCommandCodeUsage(credits: unknown, subscriptions?: unknown,
   const subData = readRecord(subRecord?.data) ?? subRecord;
   const planId = readString(subData?.planId);
   const plan = planId ? (PLAN_LABELS[planId] ?? planId.replace(/^individual-/, "")) : undefined;
+  const monthlyStartAt = parseDate(subData?.currentPeriodStart) ?? readEpoch(subData?.currentPeriodStart);
   const monthlyResetAt = parseDate(subData?.currentPeriodEnd) ?? readEpoch(subData?.currentPeriodEnd);
+  const monthlyDurationMs =
+    monthlyStartAt !== undefined && monthlyResetAt !== undefined && monthlyResetAt > monthlyStartAt
+      ? monthlyResetAt - monthlyStartAt
+      : undefined;
 
   const monthlyRemaining = readNumber(creditsInner?.monthlyCredits);
   const monthlyGranted = readNumber(creditsInner?.monthlyCreditsGranted);
@@ -164,7 +169,9 @@ export function parseCommandCodeUsage(credits: unknown, subscriptions?: unknown,
       (monthlyRemaining !== undefined ? Math.max(0, monthlyTotal - monthlyRemaining) : undefined);
     if (monthlyUsed !== undefined) {
       windows.push(
-        createWindow(commonWindows.monthly, clampPercent((monthlyUsed / monthlyTotal) * 100), monthlyResetAt),
+        createWindow(commonWindows.monthly, clampPercent((monthlyUsed / monthlyTotal) * 100), monthlyResetAt, {
+          durationMs: monthlyDurationMs,
+        }),
       );
     }
   }

@@ -36,6 +36,8 @@ export interface UsageWindow {
   usedPercent: number;
   /** Unix timestamp in milliseconds. */
   resetAt?: number;
+  /** Length of the quota window in milliseconds, when known (e.g. billing period length). */
+  durationMs?: number;
   /** Heading that `/usage` puts above windows that share a quota pool, for example a model group. */
   group?: string;
 }
@@ -78,13 +80,14 @@ export function createWindow(
   spec: WindowSpec,
   usedPercent: number,
   resetAt?: number,
-  options: { group?: string; status?: boolean } = {},
+  options: { group?: string; status?: boolean; durationMs?: number } = {},
 ): UsageWindow {
   return {
     ...(options.status === false ? {} : { id: spec.id }),
     label: spec.label,
     usedPercent,
     ...(resetAt === undefined ? {} : { resetAt }),
+    ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }),
     ...(options.group === undefined ? {} : { group: options.group }),
   };
 }
